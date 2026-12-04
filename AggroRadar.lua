@@ -4,6 +4,7 @@ local UPDATE_INTERVAL = 0.2
 local DEFAULT_X, DEFAULT_Y = 0, -14
 local MIN_SAMPLES = 3
 local PULL_WINDOW = 3 -- seconds; mobs engaging after the first are likely social aggro
+local CAST_WINDOW = 2 -- seconds; covers projectile travel time after the cast completes
 
 -- Addons cannot read the exact distance to a hostile unit, only whether it is
 -- within a given range. Item IDs come from LibRangeCheck-3.0's Classic Era /
@@ -112,11 +113,13 @@ end
 
 local seen = {} -- unit token -> state at the last update while the mob was idle
 local lastEngage = 0
+local lastCast = 0
 
 -- Records the distance at which an idle mob attacked the player on its own:
 -- the player was out of combat, not stealthed, not in an instance (mostly
--- elites) and not targeting it, and no other mob engaged just before (that one
--- was the pull, this one social aggro).
+-- elites), not targeting it and had not just cast a spell (AoE, mouseover and
+-- target-and-cast macros pull without the target check seeing it), and no other
+-- mob engaged just before (that one was the pull, this one social aggro).
 local function learn(unit, idle, minYards, maxYards)
 	if idle then
 		seen[unit] = {
@@ -135,7 +138,7 @@ local function learn(unit, idle, minYards, maxYards)
 	local social = now - lastEngage < PULL_WINDOW
 	lastEngage = now
 	local mobLevel = UnitLevel(unit)
-	if social or prev.skip or not prev.maxYards or mobLevel < 1 then
+	if social or prev.skip or now - lastCast < CAST_WINDOW or not prev.maxYards or mobLevel < 1 then
 		return
 	end
 	local diff = mobLevel - UnitLevel("player")
@@ -204,6 +207,7 @@ local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 frame:SetScript("OnEvent", function(_, event, arg)
 	if event == "ADDON_LOADED" then
 		if arg == "AggroRadar" then
@@ -213,6 +217,8 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			end
 			AggroRadarDB.learned = AggroRadarDB.learned or {}
 		end
+	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+		lastCast = GetTime()
 	elseif event == "NAME_PLATE_UNIT_ADDED" then
 		local plate = C_NamePlate.GetNamePlateForUnit(arg)
 		if not plate then

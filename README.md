@@ -26,7 +26,8 @@ turn that off with **Show while you are in combat** in the options.
 - **Learning:** when an idle mob attacks you on its own, the addon records the
   distance range you were in, per level gap. After 3 such pulls for a level gap
   it uses their average instead of the formula. A pull is skipped when you were
-  in combat, stealthed, or targeting that mob (you probably attacked it), and
+  in combat, stealthed, targeting that mob, or had cast a spell in the 2
+  seconds before (you probably attacked it: AoE, mouseover casts), and
   when another mob engaged in the 3 seconds before (social aggro). Nothing is
   learned inside instances, where most mobs are elite. `/ar test`
   shows the count; **Forget learned radii** in the options clears them. The
