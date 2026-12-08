@@ -3,6 +3,8 @@
 Shows your distance to each mob above its nameplate, coloured by how close you
 are to its estimated aggro radius. For WoW Forever.
 
+![Nameplates showing yards to each mob's aggro radius](screenshot.png)
+
 | Text | Meaning |
 |---|---|
 | `30-35 yd` (grey) | more than 5 yd outside the radius |
