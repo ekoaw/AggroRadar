@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: AggroRadar
 ## Notes: Shows your estimated distance to each mob's aggro radius above its nameplate.
-## Version: 0.1.0
+## Version: 0.2.0
 ## IconTexture: Interface\AddOns\AggroRadar\icon
 ## SavedVariables: AggroRadarDB
 

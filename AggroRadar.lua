@@ -1,5 +1,11 @@
 local BASE_RADIUS, MIN_RADIUS, MAX_RADIUS = 20, 5, 45
-local WARN_YARDS = 5
+local MIN_AT, MAX_AT = -5, 20 -- below -5 a level would only start once you are surely inside
+local DEFAULT_COLORS = {
+	danger = { 1, 0.2, 0.2 },
+	caution = { 1, 0.85, 0.1 },
+	far = { 0.7, 0.7, 0.7 },
+}
+local ICON = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14|t"
 local UPDATE_INTERVAL = 0.2
 local DEFAULT_X, DEFAULT_Y = 0, -14
 local MIN_SAMPLES = 3
@@ -172,20 +178,18 @@ local function update(unit, text)
 	else
 		label = formatRange(minYards, maxYards)
 	end
-	if delta <= 0 then
-		text:SetTextColor(1, 0.2, 0.2)
-		local icon = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14|t"
-		text:SetText(AggroRadarDB.showDistance and icon .. " " .. label or icon)
-	elseif not AggroRadarDB.showDistance then
+	local db = AggroRadarDB
+	local icon = db.showIcon and delta <= db.iconAt
+	if not icon and not db.showDistance then
 		text:Hide()
 		return
-	elseif delta <= WARN_YARDS then
-		text:SetTextColor(1, 0.85, 0.1)
-		text:SetText(label)
-	else
-		text:SetTextColor(0.7, 0.7, 0.7)
-		text:SetText(label)
 	end
+	local level = delta <= db.dangerAt and "danger" or delta <= db.cautionAt and "caution" or "far"
+	text:SetTextColor(unpack(db.colors[level]))
+	if icon then
+		label = AggroRadarDB.showDistance and ICON .. " " .. label or ICON
+	end
+	text:SetText(label)
 	text:Show()
 end
 
@@ -214,6 +218,16 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			AggroRadarDB = AggroRadarDB or { x = DEFAULT_X, y = DEFAULT_Y }
 			if AggroRadarDB.showInCombat == nil then
 				AggroRadarDB.showInCombat = true
+			end
+			if AggroRadarDB.showIcon == nil then
+				AggroRadarDB.showIcon = true
+			end
+			AggroRadarDB.iconAt = AggroRadarDB.iconAt or 0
+			AggroRadarDB.dangerAt = AggroRadarDB.dangerAt or 0
+			AggroRadarDB.cautionAt = AggroRadarDB.cautionAt or 5
+			AggroRadarDB.colors = AggroRadarDB.colors or {}
+			for level, color in pairs(DEFAULT_COLORS) do
+				AggroRadarDB.colors[level] = AggroRadarDB.colors[level] or { unpack(color) }
 			end
 			AggroRadarDB.learned = AggroRadarDB.learned or {}
 		end
@@ -263,19 +277,27 @@ hint:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
 hint:SetText("Text position above the nameplate. Shift-click to move by 5.")
 
 local rows = {}
-local combat, distance, deltaBox
+local swatches = {} -- level -> colour texture
+local combat, distance, deltaBox, iconBox
 local function refresh()
 	rows.x:SetFormattedText("X offset: %d", AggroRadarDB.x)
 	rows.y:SetFormattedText("Y offset: %d", AggroRadarDB.y)
+	rows.iconAt:SetFormattedText("Icon at: %+d yd", AggroRadarDB.iconAt)
+	rows.dangerAt:SetFormattedText("Danger at: %+d yd", AggroRadarDB.dangerAt)
+	rows.cautionAt:SetFormattedText("Caution at: %+d yd", AggroRadarDB.cautionAt)
+	for level, texture in pairs(swatches) do
+		texture:SetColorTexture(unpack(AggroRadarDB.colors[level]))
+	end
 	combat:SetChecked(AggroRadarDB.showInCombat)
 	distance:SetChecked(AggroRadarDB.showDistance)
 	deltaBox:SetChecked(AggroRadarDB.showDelta)
+	iconBox:SetChecked(AggroRadarDB.showIcon)
 	placeAll()
 end
 
-local function addRow(key, top)
+local function addRow(key, x, top, min, max)
 	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	label:SetPoint("TOPLEFT", 16, top)
+	label:SetPoint("TOPLEFT", x, top)
 	label:SetWidth(120)
 	label:SetJustifyH("LEFT")
 	rows[key] = label
@@ -285,16 +307,71 @@ local function addRow(key, top)
 		button:SetPoint("LEFT", label, "RIGHT", (i - 1) * 32, 0)
 		button:SetText(step < 0 and "-" or "+")
 		button:SetScript("OnClick", function()
-			AggroRadarDB[key] = AggroRadarDB[key] + step * (IsShiftKeyDown() and 5 or 1)
+			local value = AggroRadarDB[key] + step * (IsShiftKeyDown() and 5 or 1)
+			if min then
+				value = math.min(max, math.max(min, value))
+			end
+			AggroRadarDB[key] = value
+			-- Caution starts at or beyond danger: lowering caution stops at danger,
+			-- raising danger pushes caution along.
+			AggroRadarDB.cautionAt = math.max(AggroRadarDB.cautionAt, AggroRadarDB.dangerAt)
 			refresh()
 		end)
 	end
 end
-addRow("x", -70)
-addRow("y", -100)
+
+local function setColor(level, r, g, b)
+	AggroRadarDB.colors[level] = { r, g, b }
+	refresh()
+end
+
+-- A colour square after the row's label; clicking it opens the colour picker.
+local function addSwatch(level)
+	local button = CreateFrame("Button", nil, panel)
+	button:SetSize(18, 18)
+	button:SetPoint("LEFT", rows[level .. "At"] or rows[level], "RIGHT", 72, 0)
+	local border = button:CreateTexture(nil, "BACKGROUND")
+	border:SetAllPoints()
+	border:SetColorTexture(1, 1, 1)
+	local fill = button:CreateTexture(nil, "ARTWORK")
+	fill:SetPoint("TOPLEFT", 1, -1)
+	fill:SetPoint("BOTTOMRIGHT", -1, 1)
+	swatches[level] = fill
+	button:SetScript("OnClick", function()
+		local r, g, b = unpack(AggroRadarDB.colors[level])
+		local function apply()
+			setColor(level, ColorPickerFrame:GetColorRGB())
+		end
+		local function cancel()
+			setColor(level, r, g, b)
+		end
+		-- Newer clients replaced the field-based setup with this function.
+		if ColorPickerFrame.SetupColorPickerAndShow then
+			ColorPickerFrame:SetupColorPickerAndShow({ r = r, g = g, b = b, swatchFunc = apply, cancelFunc = cancel })
+		else
+			ColorPickerFrame.hasOpacity = false
+			ColorPickerFrame.func, ColorPickerFrame.cancelFunc = apply, cancel
+			ColorPickerFrame:SetColorRGB(r, g, b)
+			ColorPickerFrame:Hide()
+			ColorPickerFrame:Show()
+		end
+	end)
+end
+
+addRow("x", 16, -70)
+addRow("y", 220, -70)
+
+local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+reset:SetSize(80, 22)
+reset:SetPoint("LEFT", rows.y, "RIGHT", 72, 0)
+reset:SetText("Reset")
+reset:SetScript("OnClick", function()
+	AggroRadarDB.x, AggroRadarDB.y = DEFAULT_X, DEFAULT_Y
+	refresh()
+end)
 
 combat = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-combat:SetPoint("TOPLEFT", 12, -170)
+combat:SetPoint("TOPLEFT", 12, -100)
 combat:SetScript("OnClick", function(self)
 	AggroRadarDB.showInCombat = self:GetChecked()
 end)
@@ -303,7 +380,7 @@ combatLabel:SetPoint("LEFT", combat, "RIGHT", 4, 0)
 combatLabel:SetText("Show while you are in combat")
 
 distance = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-distance:SetPoint("TOPLEFT", 12, -200)
+distance:SetPoint("TOPLEFT", 12, -130)
 distance:SetScript("OnClick", function(self)
 	AggroRadarDB.showDistance = self:GetChecked()
 end)
@@ -312,7 +389,7 @@ distanceLabel:SetPoint("LEFT", distance, "RIGHT", 4, 0)
 distanceLabel:SetText("Show number (otherwise only the warning icon)")
 
 deltaBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-deltaBox:SetPoint("TOPLEFT", 12, -230)
+deltaBox:SetPoint("TOPLEFT", 12, -160)
 deltaBox:SetScript("OnClick", function(self)
 	AggroRadarDB.showDelta = self:GetChecked()
 end)
@@ -320,26 +397,54 @@ local deltaLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 deltaLabel:SetPoint("LEFT", deltaBox, "RIGHT", 4, 0)
 deltaLabel:SetText("Number is yards to the aggro radius (+/-) instead of distance")
 
-local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-reset:SetSize(80, 22)
-reset:SetPoint("TOPLEFT", 16, -134)
-reset:SetText("Reset")
-reset:SetScript("OnClick", function()
-	AggroRadarDB.x, AggroRadarDB.y = DEFAULT_X, DEFAULT_Y
+iconBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+iconBox:SetPoint("TOPLEFT", 12, -190)
+iconBox:SetScript("OnClick", function(self)
+	AggroRadarDB.showIcon = self:GetChecked()
+end)
+local iconLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+iconLabel:SetPoint("LEFT", iconBox, "RIGHT", 4, 0)
+iconLabel:SetText("Show the warning icon")
+
+local levelHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+levelHint:SetPoint("TOPLEFT", 16, -226)
+levelHint:SetText("Yards to the aggro radius where each starts (+ outside, - inside)")
+
+addRow("iconAt", 16, -248, MIN_AT, MAX_AT)
+addRow("dangerAt", 16, -276, MIN_AT, MAX_AT)
+addRow("cautionAt", 16, -304, MIN_AT, MAX_AT)
+local farLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+farLabel:SetPoint("TOPLEFT", 16, -332)
+farLabel:SetWidth(120)
+farLabel:SetJustifyH("LEFT")
+farLabel:SetText("Far: beyond caution")
+rows.far = farLabel
+for level in pairs(DEFAULT_COLORS) do
+	addSwatch(level)
+end
+
+local resetColors = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+resetColors:SetSize(80, 22)
+resetColors:SetPoint("LEFT", swatches.far:GetParent(), "RIGHT", 16, 0)
+resetColors:SetText("Reset")
+resetColors:SetScript("OnClick", function()
+	for level, color in pairs(DEFAULT_COLORS) do
+		AggroRadarDB.colors[level] = { unpack(color) }
+	end
 	refresh()
 end)
 
 local GAPS_SHOWN = 10
 
 local gapHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-gapHeader:SetPoint("TOPLEFT", 16, -336)
+gapHeader:SetPoint("TOPLEFT", 16, -396)
 gapHeader:SetText("Aggro radius in use, by level gap (mob level minus yours)")
 
 local gapRows = {} -- level gap -> { gap, radius, source } FontStrings
 for gap = -GAPS_SHOWN, GAPS_SHOWN do
 	local column = gap <= 0 and 0 or 1
 	local row = gap <= 0 and gap + GAPS_SHOWN or gap - 1
-	local x, y = 16 + column * 280, -360 - row * 15
+	local x, y = 16 + column * 280, -420 - row * 15
 	local cells = {}
 	for i, offset in ipairs({ 0, 36, 86 }) do
 		cells[i] = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -371,9 +476,9 @@ local function refreshGaps()
 end
 
 local forget = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-forget:SetSize(160, 22)
-forget:SetPoint("TOPLEFT", 16, -270)
-forget:SetText("Forget learned radii")
+forget:SetSize(80, 22)
+forget:SetPoint("LEFT", gapHeader, "RIGHT", 16, 0)
+forget:SetText("Reset")
 forget:SetScript("OnClick", function()
 	wipe(AggroRadarDB.learned)
 	print("AggroRadar: learned radii cleared.")
@@ -381,7 +486,7 @@ forget:SetScript("OnClick", function()
 end)
 
 local stealthNote = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-stealthNote:SetPoint("TOPLEFT", 16, -306)
+stealthNote:SetPoint("TOPLEFT", 16, -366)
 stealthNote:SetText("Stealth is not counted: while stealthed the real radius is smaller, so the warning shows early.")
 
 panel:SetScript("OnShow", function()

@@ -16,6 +16,23 @@ see the distance on every mob, and tick **yards to the aggro radius** to show
 `+6 yd` / `-2 yd` (near end of the range minus the radius) instead. `<5 yd` means closer than 5 yd; `45+ yd` means
 farther than the last check.
 
+Each level has its own start and colour, in yards to the aggro radius (`+`
+outside, `-` inside, from -5 to +20; Shift-click moves by 5):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| **Icon at** | 0 | the ⚠ shows from here (turn it off with **Show the warning icon**) |
+| **Danger at** | 0 | red from here |
+| **Caution at** | +5 | yellow from here; never below **Danger at** |
+| **Far** | | grey beyond caution |
+
+For example, icon at `+3` and danger at `+1` shows the ⚠ 3 yd early while the
+text only turns red at 1 yd. The distance is rounded down to the near end of its
+range, so `-3` gives fewer early warnings. Click a colour square to change a
+colour; **Reset** next to them restores them.
+
+![Options panel](options.png)
+
 Shown only for hostile, non-player mobs that are not in combat. It also shows
 while you are in combat, so you can see which nearby mobs you might pull next;
 turn that off with **Show while you are in combat** in the options.
@@ -32,7 +49,7 @@ turn that off with **Show while you are in combat** in the options.
   seconds before (you probably attacked it: AoE, mouseover casts), and
   when another mob engaged in the 3 seconds before (social aggro). Nothing is
   learned inside instances, where most mobs are elite. `/ar test`
-  shows the count; **Forget learned radii** in the options clears them. The
+  shows the count; **Reset** next to the radius table in the options clears them. The
   options page lists the radius in use for level gaps -10 to +10 and where
   each comes from (formula, gray, or learned).
 - **Distance:** addons cannot read the exact distance to a hostile mob, only
