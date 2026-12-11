@@ -1,13 +1,13 @@
 # AggroRadar
 
-Shows your distance to each mob above its nameplate, coloured by how close you
+Shows your distance to each mob above its nameplate, colored by how close you
 are to its estimated aggro radius. For WoW Forever.
 
 ![Nameplates showing yards to each mob's aggro radius](screenshot.png)
 
 | Text (default settings) | Meaning |
 |---|---|
-| `30-35 yd` (grey) | more than 5 yd outside the radius |
+| `30-35 yd` (gray) | more than 5 yd outside the radius |
 | ⚠️ `15-20 yd` (yellow) | 5 yd or less outside the radius |
 | ⚠️ `8-10 yd` (red) | possibly at or inside the radius |
 
@@ -16,7 +16,7 @@ see the distance on every mob, and tick **yards to the aggro radius** to show
 `+6 yd` / `-2 yd` (near end of the range minus the radius) instead. `<5 yd` means closer than 5 yd; `45+ yd` means
 farther than the last check.
 
-Each level has its own start and colour, in yards to the aggro radius (`+`
+Each level has its own start and color, in yards to the aggro radius (`+`
 outside, `-` inside, from -5 to +20; Shift-click moves by 5):
 
 | Setting | Default | Meaning |
@@ -24,12 +24,12 @@ outside, `-` inside, from -5 to +20; Shift-click moves by 5):
 | **Icon at** | +5 | the ⚠️ shows from here (turn it off with **Show the warning icon**) |
 | **Danger at** | 0 | red from here |
 | **Caution at** | +5 | yellow from here; never below **Danger at** |
-| **Far** | | grey beyond caution |
+| **Far** | | gray beyond caution |
 
 For example, icon at `+3` and danger at `+1` shows the ⚠️ 3 yd before the
 radius while the text only turns red 1 yd before it. The distance is rounded down to the near end of its
-range, so `-3` gives fewer early warnings. Click a colour square to change a
-colour; **Reset** next to them restores them.
+range, so `-3` gives fewer early warnings. Click a color square to change a
+color; **Reset** next to them restores them.
 
 ![Options panel](options.png)
 
@@ -54,8 +54,8 @@ turn that off with **Show while you are in combat** in the options.
   each comes from (formula, gray, or learned).
 - **Distance:** addons cannot read the exact distance to a hostile mob, only
   whether it is within certain ranges (5, 8, 10, 15, 20, 25, 28, 30, 35, 40,
-  45 yd), so the text shows the range you are in. The colour uses the near
-  end of that range, so grey and yellow are never optimistic.
+  45 yd), so the text shows the range you are in. The color uses the near
+  end of that range, so gray and yellow are never optimistic.
 
 **Stealth is not counted.** Stealth shrinks the radius by an amount that also
 depends on whether the mob is facing you, which addons cannot see. While
