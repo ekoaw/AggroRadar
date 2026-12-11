@@ -734,8 +734,8 @@ local function addReset(heading, stealthed, message)
 		refreshGaps()
 	end)
 end
-addReset(aggroHeading, false, "learned radii cleared.")
-addReset(stealthHeading, true, "learned stealth radii cleared for this character.")
+addReset(aggroHeading, false, "learned aggro pulls cleared.")
+addReset(stealthHeading, true, "learned stealth pulls cleared for this character.")
 
 learnPanel:SetScript("OnShow", refresh)
 Settings.RegisterCanvasLayoutSubcategory(category, learnPanel, "Learning")
