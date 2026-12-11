@@ -11,7 +11,7 @@ are to its estimated aggro radius. For WoW Forever.
 | `15-20 yd` (yellow) | 5 yd or less outside the radius |
 | ⚠ `8-10 yd` (red) | possibly at or inside the radius |
 
-By default only the red ⚠ is shown. Tick **Show number** in the options to
+By default only the ⚠ is shown, from 5 yd before the radius. Tick **Show number** in the options to
 see the distance on every mob, and tick **yards to the aggro radius** to show
 `+6 yd` / `-2 yd` (near end of the range minus the radius) instead. `<5 yd` means closer than 5 yd; `45+ yd` means
 farther than the last check.
@@ -21,13 +21,13 @@ outside, `-` inside, from -5 to +20; Shift-click moves by 5):
 
 | Setting | Default | Meaning |
 |---|---|---|
-| **Icon at** | 0 | the ⚠ shows from here (turn it off with **Show the warning icon**) |
+| **Icon at** | +5 | the ⚠ shows from here (turn it off with **Show the warning icon**) |
 | **Danger at** | 0 | red from here |
 | **Caution at** | +5 | yellow from here; never below **Danger at** |
 | **Far** | | grey beyond caution |
 
-For example, icon at `+3` and danger at `+1` shows the ⚠ 3 yd early while the
-text only turns red at 1 yd. The distance is rounded down to the near end of its
+For example, icon at `+3` and danger at `+1` shows the ⚠ 3 yd before the
+radius while the text only turns red 1 yd before it. The distance is rounded down to the near end of its
 range, so `-3` gives fewer early warnings. Click a colour square to change a
 colour; **Reset** next to them restores them.
 

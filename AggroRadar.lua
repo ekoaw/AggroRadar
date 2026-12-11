@@ -222,7 +222,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			if AggroRadarDB.showIcon == nil then
 				AggroRadarDB.showIcon = true
 			end
-			AggroRadarDB.iconAt = AggroRadarDB.iconAt or 0
+			AggroRadarDB.iconAt = AggroRadarDB.iconAt or 5
 			AggroRadarDB.dangerAt = AggroRadarDB.dangerAt or 0
 			AggroRadarDB.cautionAt = AggroRadarDB.cautionAt or 5
 			AggroRadarDB.colors = AggroRadarDB.colors or {}
