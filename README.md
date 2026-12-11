@@ -11,60 +11,72 @@ are to its estimated aggro radius. For WoW Forever.
 | ⚠️ `15-20 yd` (yellow) | 5 yd or less outside the radius |
 | ⚠️ `8-10 yd` (red) | possibly at or inside the radius |
 
-By default only the ⚠️ is shown, from 5 yd before the radius. Tick **Show number** in the options to
-see the distance on every mob, and tick **yards to the aggro radius** to show
-`+6 yd` / `-2 yd` (near end of the range minus the radius) instead. `<5 yd` means closer than 5 yd; `45+ yd` means
-farther than the last check.
+By default only the ⚠️ is shown, from 5 yd before the radius. Tick **Enable
+number** in the options to see the distance on every mob, and **Yards to radius,
+not distance** to show `+6 yd` / `-2 yd` (near end of the range minus the
+radius) instead. `<5 yd` means closer than 5 yd; `45+ yd` means farther than
+the last check.
 
-Each level has its own start and color, in yards to the aggro radius (`+`
-outside, `-` inside, from -5 to +20; Shift-click moves by 5):
+Shown only for hostile, non-player mobs that are not in combat. It also shows
+while you are in combat, so you can see which nearby mobs you might pull next;
+turn that off with **Show while you are in combat**.
+
+## Options
+
+Options → AddOns → AggroRadar, or `/ar`. Changes show at once in the preview at
+the bottom of the page.
+
+![Options page](options.png)
+
+Each warning level has its own start, in yards to the aggro radius (`+`
+outside, `-` inside, from -5 to +20; Shift-click moves by 5), and its own color:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| **Icon at** | +5 | the ⚠️ shows from here (turn it off with **Show the warning icon**) |
+| **Icon at** | +5 | the ⚠️ shows from here (turn it off with **Enable warning icon**) |
 | **Danger at** | 0 | red from here |
 | **Caution at** | +5 | yellow from here; never below **Danger at** |
 | **Far** | | gray beyond caution |
 
 For example, icon at `+3` and danger at `+1` shows the ⚠️ 3 yd before the
-radius while the text only turns red 1 yd before it. The distance is rounded down to the near end of its
-range, so `-3` gives fewer early warnings. Click a color square to change a
-color; **Reset** next to them restores them.
+radius while the text only turns red 1 yd before it. The distance is rounded
+down to the near end of its range, so `-3` gives fewer early warnings. Click a
+color square to change a color; the **Reset** beside them restores them.
 
-![Options panel](options.png)
-
-Shown only for hostile, non-player mobs that are not in combat. It also shows
-while you are in combat, so you can see which nearby mobs you might pull next;
-turn that off with **Show while you are in combat** in the options.
+**Text** sets the font (the game's fonts, plus any font another addon shares
+through LibSharedMedia, each shown in its own face), the position above the
+nameplate, and the text and icon size. Its **Reset** restores all four.
 
 ## How it estimates
 
-- **Radius:** `20 + (mob level - your level)` yards, limited to 5–45. Gray
-  mobs count as 5 and `??` mobs as 45. Some mobs use their own radius, so treat
-  it as a guide.
+![Learning page](options-learning.png)
+
+The **Learning** page under AggroRadar shows the radius in use for level gaps
+-10 to +10, normal and in stealth, and where each comes from.
+
+- **Radius:** **Base** + (mob level - your level) yards, limited to 5–45. Base
+  is 12, measured from pulls on WoW Forever. Gray mobs count as 5 and `??` mobs
+  as 45. Some mobs use their own radius, so treat it as a guide.
+- **Stealth:** in Prowl, Stealth or Shadowmeld, **Stealth base** + level gap
+  (base 5) is used instead. Talents, racials, gear and the mob facing away all
+  make the real radius smaller, so this warns early rather than late.
 - **Learning:** when an idle mob attacks you on its own, the addon records the
-  distance range you were in, per level gap. After 3 such pulls for a level gap
-  it uses their average instead of the formula. A pull is skipped when you were
-  in combat, stealthed, targeting that mob, or had cast a spell in the 2
-  seconds before (you probably attacked it: AoE, mouseover casts), and
-  when another mob engaged in the 3 seconds before (social aggro). Nothing is
-  learned inside instances, where most mobs are elite. `/ar test`
-  shows the count; **Reset** next to the radius table in the options clears them. The
-  options page lists the radius in use for level gaps -10 to +10 and where
-  each comes from (formula, gray, or learned).
+  distance range you were in, per level gap, separately for stealth. After 3
+  such pulls for a level gap it uses their average instead of the formula; in
+  stealth it uses the farthest detection, since a mob facing you sees you from
+  farther. After 20 pulls each new one weighs 1/20, so old and bad pulls fade.
+  A pull is skipped when you were in combat, targeting that mob, or had cast a
+  spell in the 2 seconds before (you probably attacked it: AoE, mouseover
+  casts), and when another mob engaged in the 3 seconds before (social aggro).
+  Nothing is learned inside instances, where most mobs are elite. Stealth pulls
+  are kept per character; normal pulls are shared by your characters. Each
+  table has its own **Reset**, and **Enable learning** turns learning off: then
+  only the formula is used and nothing is recorded, while what was learned is
+  kept.
 - **Distance:** addons cannot read the exact distance to a hostile mob, only
   whether it is within certain ranges (5, 8, 10, 15, 20, 25, 28, 30, 35, 40,
-  45 yd), so the text shows the range you are in. The color uses the near
-  end of that range, so gray and yellow are never optimistic.
-
-**Stealth is not counted.** Stealth shrinks the radius by an amount that also
-depends on whether the mob is facing you, which addons cannot see. While
-stealthed the text uses the normal radius, so it warns earlier than needed.
-
-## Position
-
-Options → AddOns → AggroRadar (or `/ar`) moves the text: `-`/`+` shift it by
-1 (Shift-click for 5), and **Reset** restores the default (0, -14).
+  45 yd), so the text shows the range you are in. The color uses the near end
+  of that range, so gray and yellow are never optimistic.
 
 ## Install
 
@@ -75,6 +87,7 @@ If it shows as out of date, check the client's interface version with
 
 ## Check that range detection works
 
-Target a hostile mob out of combat and type `/ar test`. It prints each range check
-and its result (`true`, `false`, or `nil` when the client does not answer it).
-If every check prints `nil`, the addon cannot measure distance on this client.
+Target a hostile mob out of combat and type `/ar test`. It prints whether you
+are stealthed, the radius in use, each range check and its result (`true`,
+`false`, or `nil` when the client does not answer it). If every check prints
+`nil`, the addon cannot measure distance on this client.

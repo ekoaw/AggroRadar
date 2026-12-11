@@ -1,11 +1,23 @@
-local BASE_RADIUS, MIN_RADIUS, MAX_RADIUS = 20, 5, 45
+local MIN_RADIUS, MAX_RADIUS = 5, 45
+local DEFAULT_BASE, DEFAULT_STEALTH_BASE = 12, 5 -- stealth: 5 + (mob detection - your stealth) / 5, no bonuses
+local FADE_PULLS = 20 -- past this many pulls each new one weighs 1/20, so old and bad pulls fade
 local MIN_AT, MAX_AT = -5, 20 -- below -5 a level would only start once you are surely inside
 local DEFAULT_COLORS = {
 	danger = { 1, 0.2, 0.2 },
 	caution = { 1, 0.85, 0.1 },
 	far = { 0.7, 0.7, 0.7 },
 }
-local ICON = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:14|t"
+local DEFAULT_TEXT_SIZE, DEFAULT_ICON_SIZE = 12, 14
+local ICON = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:%d|t"
+-- Built-in fonts. Default follows the client's language; the others lack
+-- Cyrillic and Asian characters. Fonts other addons register with
+-- LibSharedMedia are added after these.
+local FONTS = {
+	{ "Default", STANDARD_TEXT_FONT },
+	{ "Arial Narrow", "Fonts\\ARIALN.TTF" },
+	{ "Skurri", "Fonts\\SKURRI.TTF" },
+	{ "Morpheus", "Fonts\\MORPHEUS.TTF" },
+}
 local UPDATE_INTERVAL = 0.2
 local DEFAULT_X, DEFAULT_Y = 0, -14
 local MIN_SAMPLES = 3
@@ -95,18 +107,27 @@ local function isGray(level)
 		and GetQuestDifficultyColor(level) == QuestDifficultyColors.trivial
 end
 
+-- Stealth pulls are kept per character, since talents, race and gear change them.
+local function learnedTable(stealthed)
+	return stealthed and AggroRadarCharDB.stealthLearned or AggroRadarDB.learned
+end
+
 -- Returns the radius and where it comes from: "learned", "gray" or "formula".
-local function radiusFor(mobLevel, playerLevel)
+local function radiusFor(mobLevel, playerLevel, stealthed)
 	local diff = mobLevel - playerLevel
-	local learned = AggroRadarDB.learned[diff]
-	if learned and learned.n >= MIN_SAMPLES then
-		return math.floor(learned.sum / learned.n + 0.5), "learned"
+	local learned = learnedTable(stealthed)[diff]
+	if AggroRadarDB.learning and learned and learned.n >= MIN_SAMPLES then
+		-- Stealth uses the farthest detection: mobs facing you see you from farther
+		-- than from behind, and an average would warn late for those.
+		local yards = stealthed and learned.max or learned.sum / learned.n
+		return math.floor(yards + 0.5), "learned"
 	end
 	-- Gray mobs have to be nearly stepped on; the linear model overestimates them.
 	if isGray(mobLevel) then
 		return MIN_RADIUS, "gray"
 	end
-	return math.min(MAX_RADIUS, math.max(MIN_RADIUS, BASE_RADIUS + diff)), "formula"
+	local base = stealthed and AggroRadarDB.stealthBase or AggroRadarDB.base
+	return math.min(MAX_RADIUS, math.max(MIN_RADIUS, base + diff)), "formula"
 end
 
 local function aggroRadius(unit)
@@ -114,16 +135,16 @@ local function aggroRadius(unit)
 	if mobLevel < 1 then
 		return MAX_RADIUS, "?? level"
 	end
-	return radiusFor(mobLevel, UnitLevel("player"))
+	return radiusFor(mobLevel, UnitLevel("player"), IsStealthed())
 end
 
 local seen = {} -- unit token -> state at the last update while the mob was idle
 local lastEngage = 0
 local lastCast = 0
 
--- Records the distance at which an idle mob attacked the player on its own:
--- the player was out of combat, not stealthed, not in an instance (mostly
--- elites), not targeting it and had not just cast a spell (AoE, mouseover and
+-- Records the distance at which an idle mob attacked the player on its own,
+-- separately for stealth: the player was out of combat, not in an instance
+-- (mostly elites), not targeting it and had not just cast a spell (AoE, mouseover and
 -- target-and-cast macros pull without the target check seeing it), and no other
 -- mob engaged just before (that one was the pull, this one social aggro).
 local function learn(unit, idle, minYards, maxYards)
@@ -131,7 +152,8 @@ local function learn(unit, idle, minYards, maxYards)
 		seen[unit] = {
 			minYards = minYards,
 			maxYards = maxYards,
-			skip = UnitIsUnit("target", unit) or InCombatLockdown() or IsStealthed() or IsInInstance(),
+			stealthed = IsStealthed(),
+			skip = UnitIsUnit("target", unit) or InCombatLockdown() or IsInInstance(),
 		}
 		return
 	end
@@ -144,14 +166,46 @@ local function learn(unit, idle, minYards, maxYards)
 	local social = now - lastEngage < PULL_WINDOW
 	lastEngage = now
 	local mobLevel = UnitLevel(unit)
-	if social or prev.skip or now - lastCast < CAST_WINDOW or not prev.maxYards or mobLevel < 1 then
+	if not AggroRadarDB.learning or social or prev.skip or now - lastCast < CAST_WINDOW or not prev.maxYards or mobLevel < 1 then
 		return
 	end
 	local diff = mobLevel - UnitLevel("player")
-	local learned = AggroRadarDB.learned[diff] or { n = 0, sum = 0 }
+	local yards = (prev.minYards + prev.maxYards) / 2
+	local learnedByGap = learnedTable(prev.stealthed)
+	local learned = learnedByGap[diff] or { n = 0, sum = 0 }
+	if learned.n >= FADE_PULLS then
+		learned.sum = learned.sum / learned.n * (FADE_PULLS - 1)
+		learned.n = FADE_PULLS - 1
+	end
 	learned.n = learned.n + 1
-	learned.sum = learned.sum + (prev.minYards + prev.maxYards) / 2
-	AggroRadarDB.learned[diff] = learned
+	learned.sum = learned.sum + yards
+	learned.max = math.max(learned.max or 0, yards)
+	learnedByGap[diff] = learned
+end
+
+-- Draws the text for a mob delta yards outside (+) or inside (-) its radius;
+-- used by the nameplates and by the preview in the options.
+local function render(text, delta, minYards, maxYards)
+	local db = AggroRadarDB
+	local icon = db.showIcon and delta <= db.iconAt
+	if not icon and not db.showDistance then
+		text:Hide()
+		return
+	end
+	local label
+	if db.showDelta then
+		label = (delta > 0 and "+%d yd" or "%d yd"):format(delta)
+	else
+		label = formatRange(minYards, maxYards)
+	end
+	local level = delta <= db.dangerAt and "danger" or delta <= db.cautionAt and "caution" or "far"
+	text:SetTextColor(unpack(db.colors[level]))
+	if icon then
+		local iconTag = ICON:format(db.iconSize)
+		label = db.showDistance and iconTag .. " " .. label or iconTag
+	end
+	text:SetText(label)
+	text:Show()
 end
 
 local function update(unit, text)
@@ -171,39 +225,57 @@ local function update(unit, text)
 		text:Hide()
 		return
 	end
-	local delta = minYards - aggroRadius(unit)
-	local label
-	if AggroRadarDB.showDelta then
-		label = (delta > 0 and "+%d yd" or "%d yd"):format(delta)
-	else
-		label = formatRange(minYards, maxYards)
-	end
-	local db = AggroRadarDB
-	local icon = db.showIcon and delta <= db.iconAt
-	if not icon and not db.showDistance then
-		text:Hide()
-		return
-	end
-	local level = delta <= db.dangerAt and "danger" or delta <= db.cautionAt and "caution" or "far"
-	text:SetTextColor(unpack(db.colors[level]))
-	if icon then
-		label = AggroRadarDB.showDistance and ICON .. " " .. label or ICON
-	end
-	text:SetText(label)
-	text:Show()
+	render(text, minYards - aggroRadius(unit), minYards, maxYards)
 end
 
 local labels = {} -- every FontString created, one per nameplate frame
 local active = {} -- unit token -> FontString
 
-local function place(text)
+-- LibSharedMedia is not bundled: it is used when another addon loaded it.
+local function sharedMedia()
+	return LibStub and LibStub("LibSharedMedia-3.0", true)
+end
+
+-- Font names to choose from: the built-ins, then shared fonts with a new path.
+local function fontNames()
+	local names, paths = {}, {}
+	for _, font in ipairs(FONTS) do
+		table.insert(names, font[1])
+		paths[font[2]:lower()] = true
+	end
+	local lsm = sharedMedia()
+	if lsm then
+		for _, name in ipairs(lsm:List("font")) do
+			local path = lsm:Fetch("font", name, true)
+			if path and not paths[path:lower()] then
+				table.insert(names, name)
+				paths[path:lower()] = true
+			end
+		end
+	end
+	return names
+end
+
+local function fontPath(name)
+	name = name or AggroRadarDB.font
+	for _, font in ipairs(FONTS) do
+		if font[1] == name then
+			return font[2]
+		end
+	end
+	local lsm = sharedMedia()
+	return lsm and lsm:Fetch("font", name, true) or STANDARD_TEXT_FONT
+end
+
+local function style(text)
+	text:SetFont(fontPath(), AggroRadarDB.textSize, "OUTLINE")
 	text:ClearAllPoints()
 	text:SetPoint("BOTTOM", text:GetParent(), "TOP", AggroRadarDB.x, AggroRadarDB.y)
 end
 
-local function placeAll()
+local function styleAll()
 	for _, text in ipairs(labels) do
-		place(text)
+		style(text)
 	end
 end
 
@@ -219,17 +291,27 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			if AggroRadarDB.showInCombat == nil then
 				AggroRadarDB.showInCombat = true
 			end
+			if AggroRadarDB.learning == nil then
+				AggroRadarDB.learning = true
+			end
 			if AggroRadarDB.showIcon == nil then
 				AggroRadarDB.showIcon = true
 			end
 			AggroRadarDB.iconAt = AggroRadarDB.iconAt or 5
 			AggroRadarDB.dangerAt = AggroRadarDB.dangerAt or 0
 			AggroRadarDB.cautionAt = AggroRadarDB.cautionAt or 5
+			AggroRadarDB.base = AggroRadarDB.base or DEFAULT_BASE
+			AggroRadarDB.font = AggroRadarDB.font or FONTS[1][1]
+			AggroRadarDB.textSize = AggroRadarDB.textSize or DEFAULT_TEXT_SIZE
+			AggroRadarDB.iconSize = AggroRadarDB.iconSize or DEFAULT_ICON_SIZE
+			AggroRadarDB.stealthBase = AggroRadarDB.stealthBase or DEFAULT_STEALTH_BASE
 			AggroRadarDB.colors = AggroRadarDB.colors or {}
 			for level, color in pairs(DEFAULT_COLORS) do
 				AggroRadarDB.colors[level] = AggroRadarDB.colors[level] or { unpack(color) }
 			end
 			AggroRadarDB.learned = AggroRadarDB.learned or {}
+			AggroRadarCharDB = AggroRadarCharDB or {}
+			AggroRadarCharDB.stealthLearned = AggroRadarCharDB.stealthLearned or {}
 		end
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		lastCast = GetTime()
@@ -240,8 +322,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
 		end
 		if not plate.AggroRadarText then
 			plate.AggroRadarText = plate:CreateFontString(nil, "OVERLAY")
-			plate.AggroRadarText:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
-			place(plate.AggroRadarText)
+			style(plate.AggroRadarText)
 			table.insert(labels, plate.AggroRadarText)
 		end
 		active[arg] = plate.AggroRadarText
@@ -273,12 +354,16 @@ title:SetPoint("TOPLEFT", 16, -16)
 title:SetText("AggroRadar")
 
 local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-hint:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-hint:SetText("Text position above the nameplate. Shift-click to move by 5.")
+hint:SetPoint("TOPLEFT", 16, -274)
+hint:SetText("Position above the nameplate. Shift-click to move by 5.")
 
 local rows = {}
-local swatches = {} -- level -> colour texture
+local swatches = {} -- level -> color texture
 local combat, distance, deltaBox, iconBox
+local refreshGaps -- defined with the radius table below
+local refreshPreview -- defined with the preview below
+local refreshFont -- defined with the font control below
+local learningBox -- created with the Learning page below
 local function refresh()
 	rows.x:SetFormattedText("X offset: %d", AggroRadarDB.x)
 	rows.y:SetFormattedText("Y offset: %d", AggroRadarDB.y)
@@ -292,17 +377,25 @@ local function refresh()
 	distance:SetChecked(AggroRadarDB.showDistance)
 	deltaBox:SetChecked(AggroRadarDB.showDelta)
 	iconBox:SetChecked(AggroRadarDB.showIcon)
-	placeAll()
+	rows.base:SetFormattedText("Base: %d yd", AggroRadarDB.base)
+	rows.stealthBase:SetFormattedText("Stealth base: %d yd", AggroRadarDB.stealthBase)
+	refreshFont()
+	rows.textSize:SetFormattedText("Text size: %d", AggroRadarDB.textSize)
+	rows.iconSize:SetFormattedText("Icon size: %d", AggroRadarDB.iconSize)
+	learningBox:SetChecked(AggroRadarDB.learning)
+	styleAll()
+	refreshGaps()
+	refreshPreview()
 end
 
-local function addRow(key, x, top, min, max)
-	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+local function addRow(parent, key, x, top, min, max)
+	local label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	label:SetPoint("TOPLEFT", x, top)
 	label:SetWidth(120)
 	label:SetJustifyH("LEFT")
 	rows[key] = label
 	for i, step in ipairs({ -1, 1 }) do
-		local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
 		button:SetSize(28, 22)
 		button:SetPoint("LEFT", label, "RIGHT", (i - 1) * 32, 0)
 		button:SetText(step < 0 and "-" or "+")
@@ -325,7 +418,7 @@ local function setColor(level, r, g, b)
 	refresh()
 end
 
--- A colour square after the row's label; clicking it opens the colour picker.
+-- A color square after the row's label; clicking it opens the color picker.
 local function addSwatch(level)
 	local button = CreateFrame("Button", nil, panel)
 	button:SetSize(18, 18)
@@ -358,20 +451,12 @@ local function addSwatch(level)
 	end)
 end
 
-addRow("x", 16, -70)
-addRow("y", 220, -70)
+addRow(panel, "x", 16, -294)
+addRow(panel, "y", 220, -294)
 
-local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-reset:SetSize(80, 22)
-reset:SetPoint("LEFT", rows.y, "RIGHT", 72, 0)
-reset:SetText("Reset")
-reset:SetScript("OnClick", function()
-	AggroRadarDB.x, AggroRadarDB.y = DEFAULT_X, DEFAULT_Y
-	refresh()
-end)
 
 combat = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-combat:SetPoint("TOPLEFT", 12, -100)
+combat:SetPoint("TOPLEFT", 12, -44)
 combat:SetScript("OnClick", function(self)
 	AggroRadarDB.showInCombat = self:GetChecked()
 end)
@@ -379,42 +464,15 @@ local combatLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 combatLabel:SetPoint("LEFT", combat, "RIGHT", 4, 0)
 combatLabel:SetText("Show while you are in combat")
 
-distance = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-distance:SetPoint("TOPLEFT", 12, -130)
-distance:SetScript("OnClick", function(self)
-	AggroRadarDB.showDistance = self:GetChecked()
-end)
-local distanceLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-distanceLabel:SetPoint("LEFT", distance, "RIGHT", 4, 0)
-distanceLabel:SetText("Show number (otherwise only the warning icon)")
-
-deltaBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-deltaBox:SetPoint("TOPLEFT", 12, -160)
-deltaBox:SetScript("OnClick", function(self)
-	AggroRadarDB.showDelta = self:GetChecked()
-end)
-local deltaLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-deltaLabel:SetPoint("LEFT", deltaBox, "RIGHT", 4, 0)
-deltaLabel:SetText("Number is yards to the aggro radius (+/-) instead of distance")
-
-iconBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-iconBox:SetPoint("TOPLEFT", 12, -190)
-iconBox:SetScript("OnClick", function(self)
-	AggroRadarDB.showIcon = self:GetChecked()
-end)
-local iconLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-iconLabel:SetPoint("LEFT", iconBox, "RIGHT", 4, 0)
-iconLabel:SetText("Show the warning icon")
-
 local levelHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-levelHint:SetPoint("TOPLEFT", 16, -226)
+levelHint:SetPoint("TOPLEFT", 16, -80)
 levelHint:SetText("Yards to the aggro radius where each starts (+ outside, - inside)")
 
-addRow("iconAt", 16, -248, MIN_AT, MAX_AT)
-addRow("dangerAt", 16, -276, MIN_AT, MAX_AT)
-addRow("cautionAt", 16, -304, MIN_AT, MAX_AT)
+addRow(panel, "iconAt", 16, -102, MIN_AT, MAX_AT)
+addRow(panel, "dangerAt", 16, -130, MIN_AT, MAX_AT)
+addRow(panel, "cautionAt", 16, -158, MIN_AT, MAX_AT)
 local farLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-farLabel:SetPoint("TOPLEFT", 16, -332)
+farLabel:SetPoint("TOPLEFT", 16, -186)
 farLabel:SetWidth(120)
 farLabel:SetJustifyH("LEFT")
 farLabel:SetText("Far: beyond caution")
@@ -425,7 +483,8 @@ end
 
 local resetColors = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 resetColors:SetSize(80, 22)
-resetColors:SetPoint("LEFT", swatches.far:GetParent(), "RIGHT", 16, 0)
+-- Resets sit at the right edge, away from the other controls.
+resetColors:SetPoint("RIGHT", panel, "TOPRIGHT", -16, -193)
 resetColors:SetText("Reset")
 resetColors:SetScript("OnClick", function()
 	for level, color in pairs(DEFAULT_COLORS) do
@@ -434,68 +493,252 @@ resetColors:SetScript("OnClick", function()
 	refresh()
 end)
 
-local GAPS_SHOWN = 10
+-- Display checkboxes, in a column right of the level rows.
+local function addCheck(key, row, text)
+	local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	-- Just right of the color squares: label 120 + gap 72 + swatch 18 + gap 16.
+	check:SetPoint("LEFT", rows[row], "LEFT", 226, 0)
+	check:SetScript("OnClick", function(self)
+		AggroRadarDB[key] = self:GetChecked()
+		refresh()
+	end)
+	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+	label:SetText(text)
+	return check
+end
+iconBox = addCheck("showIcon", "iconAt", "Enable warning icon")
+distance = addCheck("showDistance", "dangerAt", "Enable number")
+deltaBox = addCheck("showDelta", "cautionAt", "Yards to radius, not distance")
 
-local gapHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-gapHeader:SetPoint("TOPLEFT", 16, -396)
-gapHeader:SetText("Aggro radius in use, by level gap (mob level minus yours)")
+local textHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+textHint:SetPoint("TOPLEFT", 16, -222)
+textHint:SetText("Text")
 
-local gapRows = {} -- level gap -> { gap, radius, source } FontStrings
-for gap = -GAPS_SHOWN, GAPS_SHOWN do
-	local column = gap <= 0 and 0 or 1
-	local row = gap <= 0 and gap + GAPS_SHOWN or gap - 1
-	local x, y = 16 + column * 280, -420 - row * 15
-	local cells = {}
-	for i, offset in ipairs({ 0, 36, 86 }) do
-		cells[i] = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cells[i]:SetPoint("TOPLEFT", x + offset, y)
-	end
-	cells[1]:SetFormattedText("%+d", gap)
-	gapRows[gap] = cells
+local fontLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+fontLabel:SetPoint("TOPLEFT", 16, -246)
+fontLabel:SetJustifyH("LEFT")
+rows.font = fontLabel
+
+local function chooseFont(name)
+	AggroRadarDB.font = name
+	refresh()
 end
 
-local function refreshGaps()
+-- The game's menu refuses SetFont on its entries, so previews use font objects.
+local fontObjects = {} -- font path -> font object
+local function fontObject(path)
+	if not fontObjects[path] then
+		local object = CreateFont("AggroRadarFont" .. (#fontObjects + 1))
+		object:SetFont(path, 14, "")
+		table.insert(fontObjects, object)
+		fontObjects[path] = object
+	end
+	return fontObjects[path]
+end
+
+local ok, fontDropdown = pcall(CreateFrame, "DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+if ok and fontDropdown and fontDropdown.SetupMenu then
+	fontLabel:SetText("Font:")
+	fontDropdown:SetPoint("LEFT", fontLabel, "RIGHT", 12, 0)
+	fontDropdown:SetWidth(200)
+	fontDropdown:SetupMenu(function(_, root)
+		for _, name in ipairs(fontNames()) do
+			local entry = root:CreateRadio(name, function()
+				return AggroRadarDB.font == name
+			end, function()
+				chooseFont(name)
+			end)
+			-- Menu buttons are pooled with other menus: draw this entry in its own
+			-- font, and give the button its own font back when it returns to the pool.
+			entry:AddInitializer(function(button)
+				local text = button.fontString
+				if text then
+					text.aggroRadarOriginal = text.aggroRadarOriginal or text:GetFontObject()
+					text:SetFontObject(fontObject(fontPath(name)))
+				end
+			end)
+			entry:AddResetter(function(button)
+				local text = button.fontString
+				if text and text.aggroRadarOriginal then
+					text:SetFontObject(text.aggroRadarOriginal)
+				end
+			end)
+		end
+	end)
+	function refreshFont()
+		fontDropdown:GenerateMenu()
+	end
+else
+	-- Clients without the dropdown: cycle through the fonts.
+	fontDropdown = nil
+	fontLabel:SetWidth(200)
+	for i, step in ipairs({ -1, 1 }) do
+		local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		button:SetSize(28, 22)
+		button:SetPoint("LEFT", fontLabel, "RIGHT", (i - 1) * 32, 0)
+		button:SetText(step < 0 and "<" or ">")
+		button:SetScript("OnClick", function()
+			local names, current = fontNames(), 1
+			for index, name in ipairs(names) do
+				if name == AggroRadarDB.font then
+					current = index
+				end
+			end
+			local move = step * (IsShiftKeyDown() and 5 or 1)
+			chooseFont(names[(current - 1 + move) % #names + 1])
+		end)
+	end
+	function refreshFont()
+		fontLabel:SetFormattedText("Font: %s", AggroRadarDB.font)
+	end
+end
+
+addRow(panel, "textSize", 16, -322, 8, 24)
+addRow(panel, "iconSize", 220, -322, 8, 32)
+
+local resetText = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+resetText:SetSize(80, 22)
+resetText:SetPoint("RIGHT", panel, "TOPRIGHT", -16, -329)
+resetText:SetText("Reset")
+resetText:SetScript("OnClick", function()
+	AggroRadarDB.x, AggroRadarDB.y = DEFAULT_X, DEFAULT_Y
+	AggroRadarDB.font = FONTS[1][1]
+	AggroRadarDB.textSize, AggroRadarDB.iconSize = DEFAULT_TEXT_SIZE, DEFAULT_ICON_SIZE
+	refresh()
+end)
+
+local previewHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+previewHint:SetPoint("TOPLEFT", 16, -360)
+previewHint:SetText("Preview: mobs 13, 3 and 7 yd from their aggro radius")
+
+local previewBox = CreateFrame("Frame", nil, panel)
+previewBox:SetPoint("TOPLEFT", 16, -380)
+previewBox:SetSize(540, 44)
+local previewBackground = previewBox:CreateTexture(nil, "BACKGROUND")
+previewBackground:SetAllPoints()
+previewBackground:SetColorTexture(0, 0, 0, 0.6)
+
+-- Samples for a 17 yd radius: delta = near end of the distance range - 17.
+local SAMPLES = { { 30, 35 }, { 20, 25 }, { 10, 15 } }
+local previews = {}
+for i in ipairs(SAMPLES) do
+	local text = previewBox:CreateFontString(nil, "OVERLAY")
+	text:SetPoint("CENTER", previewBox, "LEFT", 90 + (i - 1) * 180, 0)
+	previews[i] = text
+end
+
+function refreshPreview()
+	for i, sample in ipairs(SAMPLES) do
+		local text = previews[i]
+		text:SetFont(fontPath(), AggroRadarDB.textSize, "OUTLINE")
+		render(text, sample[1] - 17, sample[1], sample[2])
+	end
+end
+
+panel:SetScript("OnShow", refresh)
+
+local category = Settings.RegisterCanvasLayoutCategory(panel, "AggroRadar")
+Settings.RegisterAddOnCategory(category)
+
+-- Second page: how the radius is estimated.
+local learnPanel = CreateFrame("Frame")
+learnPanel:Hide()
+
+local learnTitle = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+learnTitle:SetPoint("TOPLEFT", 16, -16)
+learnTitle:SetText("Learning")
+
+local learnHint = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+learnHint:SetPoint("TOPLEFT", learnTitle, "BOTTOMLEFT", 0, -8)
+learnHint:SetText("Radius = base + level gap, until a level gap has " .. MIN_SAMPLES .. " learned pulls. Shift-click to move by 5.")
+
+learningBox = CreateFrame("CheckButton", nil, learnPanel, "UICheckButtonTemplate")
+learningBox:SetPoint("TOPLEFT", 12, -60)
+learningBox:SetScript("OnClick", function(self)
+	AggroRadarDB.learning = self:GetChecked()
+	refresh()
+end)
+local learningLabel = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+learningLabel:SetPoint("LEFT", learningBox, "RIGHT", 4, 0)
+learningLabel:SetText("Enable learning (off: use only base + level gap, record nothing)")
+
+addRow(learnPanel, "base", 16, -100, 5, 30)
+addRow(learnPanel, "stealthBase", 220, -100, 0, 15)
+
+local GAPS_SHOWN = 10
+local TABLE_TOP = -180
+
+-- Column x offsets: level gap, then radius and source for aggro and for stealth.
+local COLUMNS = { gap = 16, aggro = 90, stealth = 300 }
+
+local function addHeading(x, text)
+	local heading = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	heading:SetPoint("TOPLEFT", x, -136)
+	heading:SetText(text)
+	return heading
+end
+addHeading(COLUMNS.gap, "Level gap")
+local aggroHeading = addHeading(COLUMNS.aggro, "Aggro radius")
+local stealthHeading = addHeading(COLUMNS.stealth, "Stealth radius (this character)")
+
+local gapRows = {} -- level gap -> { aggro = { radius, source }, stealth = { radius, source } }
+for gap = -GAPS_SHOWN, GAPS_SHOWN do
+	local y = TABLE_TOP - (gap + GAPS_SHOWN) * 15
+	local gapText = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	gapText:SetPoint("TOPLEFT", COLUMNS.gap, y)
+	gapText:SetFormattedText("%+d", gap)
+	local row = {}
+	for _, kind in ipairs({ "aggro", "stealth" }) do
+		local radius = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		radius:SetPoint("TOPLEFT", COLUMNS[kind], y)
+		local source = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		source:SetPoint("TOPLEFT", COLUMNS[kind] + 44, y)
+		row[kind] = { radius, source }
+	end
+	gapRows[gap] = row
+end
+
+function refreshGaps()
 	local playerLevel = UnitLevel("player")
-	for gap, cells in pairs(gapRows) do
+	for gap, row in pairs(gapRows) do
 		local mobLevel = playerLevel + gap
-		if mobLevel < 1 then
-			cells[2]:SetText("-")
-			cells[3]:SetText("")
-		else
-			local radius, source = radiusFor(mobLevel, playerLevel)
-			local learned = AggroRadarDB.learned[gap]
-			local pulls = learned and learned.n or 0
-			cells[2]:SetFormattedText("%d yd", radius)
-			if source == "learned" then
-				cells[3]:SetFormattedText("learned, %d pulls", pulls)
+		for kind, cells in pairs(row) do
+			local stealthed = kind == "stealth"
+			if mobLevel < 1 then
+				cells[1]:SetText("-")
+				cells[2]:SetText("")
 			else
-				cells[3]:SetFormattedText("%s (%d/%d pulls)", source, pulls, MIN_SAMPLES)
+				local radius, source = radiusFor(mobLevel, playerLevel, stealthed)
+				local learned = learnedTable(stealthed)[gap]
+				local pulls = learned and learned.n or 0
+				cells[1]:SetFormattedText("%d yd", radius)
+				if source == "learned" then
+					cells[2]:SetFormattedText("learned, %d pulls", pulls)
+				else
+					cells[2]:SetFormattedText("%s (%d/%d pulls)", source, pulls, MIN_SAMPLES)
+				end
 			end
 		end
 	end
 end
 
-local forget = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-forget:SetSize(80, 22)
-forget:SetPoint("LEFT", gapHeader, "RIGHT", 16, 0)
-forget:SetText("Reset")
-forget:SetScript("OnClick", function()
-	wipe(AggroRadarDB.learned)
-	print("AggroRadar: learned radii cleared.")
-	refreshGaps()
-end)
+local function addReset(heading, stealthed, message)
+	local button = CreateFrame("Button", nil, learnPanel, "UIPanelButtonTemplate")
+	button:SetSize(80, 22)
+	button:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -2)
+	button:SetText("Reset")
+	button:SetScript("OnClick", function()
+		wipe(learnedTable(stealthed))
+		print("AggroRadar: " .. message)
+		refreshGaps()
+	end)
+end
+addReset(aggroHeading, false, "learned radii cleared.")
+addReset(stealthHeading, true, "learned stealth radii cleared for this character.")
 
-local stealthNote = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-stealthNote:SetPoint("TOPLEFT", 16, -366)
-stealthNote:SetText("Stealth is not counted: while stealthed the real radius is smaller, so the warning shows early.")
-
-panel:SetScript("OnShow", function()
-	refresh()
-	refreshGaps()
-end)
-
-local category = Settings.RegisterCanvasLayoutCategory(panel, "AggroRadar")
-Settings.RegisterAddOnCategory(category)
+learnPanel:SetScript("OnShow", refresh)
+Settings.RegisterCanvasLayoutSubcategory(category, learnPanel, "Learning")
 
 local function test()
 	if not UnitExists("target") then
@@ -504,9 +747,9 @@ local function test()
 	end
 	local mobLevel, playerLevel = UnitLevel("target"), UnitLevel("player")
 	local radius, source = aggroRadius("target")
-	local learned = AggroRadarDB.learned[mobLevel - playerLevel]
-	print(("AggroRadar: target level %d, player level %d, gray %s"):format(
-		mobLevel, playerLevel, tostring(isGray(mobLevel))))
+	local learned = learnedTable(IsStealthed())[mobLevel - playerLevel]
+	print(("AggroRadar: target level %d, player level %d, gray %s, stealthed %s"):format(
+		mobLevel, playerLevel, tostring(isGray(mobLevel)), tostring(IsStealthed())))
 	print(("  radius %d yd (%s), %d/%d pulls recorded for level gap %+d"):format(
 		radius, source, learned and learned.n or 0, MIN_SAMPLES, mobLevel - playerLevel))
 	for _, c in ipairs(CHECKS) do
