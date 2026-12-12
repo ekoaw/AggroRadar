@@ -29,6 +29,11 @@ add normal radius**.
 
 ![In stealth: yards to the stealth radius, then to the normal radius in parentheses](screenshot-stealth.png)
 
+With **Yards to radius, not distance** off, the first number is your distance
+to the mob; the parentheses still show the yards to the normal radius:
+
+![In stealth, distance mode: distance to the mob, then yards to the normal radius in parentheses](screenshot-stealth-distance.png)
+
 ## Options
 
 Options → AddOns → AggroRadar, or `/ar`. Changes show at once in the preview at
