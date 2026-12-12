@@ -562,7 +562,7 @@ if ok and fontDropdown and fontDropdown.SetupMenu then
 	fontLabel:SetText("Font:")
 	fontDropdown:SetPoint("LEFT", fontLabel, "RIGHT", 12, 0)
 	fontDropdown:SetWidth(200)
-	fontDropdown:SetupMenu(function(_, root)
+	local function buildMenu(_, root)
 		for _, name in ipairs(fontNames()) do
 			local entry = root:CreateRadio(name, function()
 				return AggroRadarDB.font == name
@@ -585,9 +585,11 @@ if ok and fontDropdown and fontDropdown.SetupMenu then
 				end
 			end)
 		end
-	end)
+	end
+	-- SetupMenu builds the menu at once, which reads the saved settings, so it has
+	-- to wait until they are loaded.
 	function refreshFont()
-		fontDropdown:GenerateMenu()
+		fontDropdown:SetupMenu(buildMenu)
 	end
 else
 	-- Clients without the dropdown: cycle through the fonts.
