@@ -130,12 +130,12 @@ local function radiusFor(mobLevel, playerLevel, stealthed)
 	return math.min(MAX_RADIUS, math.max(MIN_RADIUS, base + diff)), "formula"
 end
 
-local function aggroRadius(unit)
+local function aggroRadius(unit, stealthed)
 	local mobLevel = UnitLevel(unit)
 	if mobLevel < 1 then
 		return MAX_RADIUS, "?? level"
 	end
-	return radiusFor(mobLevel, UnitLevel("player"), IsStealthed())
+	return radiusFor(mobLevel, UnitLevel("player"), stealthed)
 end
 
 local seen = {} -- unit token -> state at the last update while the mob was idle
@@ -183,9 +183,19 @@ local function learn(unit, idle, minYards, maxYards)
 	learnedByGap[diff] = learned
 end
 
+local function colorFor(delta)
+	local db = AggroRadarDB
+	return unpack(db.colors[delta <= db.dangerAt and "danger" or delta <= db.cautionAt and "caution" or "far"])
+end
+
+local function formatDelta(delta)
+	return (delta > 0 and "+%d" or "%d"):format(delta)
+end
+
 -- Draws the text for a mob delta yards outside (+) or inside (-) its radius;
--- used by the nameplates and by the preview in the options.
-local function render(text, delta, minYards, maxYards)
+-- used by the nameplates and by the preview in the options. normalDelta is set
+-- in stealth: the same for the radius without stealth, added in parentheses.
+local function render(text, delta, minYards, maxYards, normalDelta)
 	local db = AggroRadarDB
 	local icon = db.showIcon and delta <= db.iconAt
 	if not icon and not db.showDistance then
@@ -194,12 +204,15 @@ local function render(text, delta, minYards, maxYards)
 	end
 	local label
 	if db.showDelta then
-		label = (delta > 0 and "+%d yd" or "%d yd"):format(delta)
+		label = formatDelta(delta) .. " yd"
 	else
 		label = formatRange(minYards, maxYards)
 	end
-	local level = delta <= db.dangerAt and "danger" or delta <= db.cautionAt and "caution" or "far"
-	text:SetTextColor(unpack(db.colors[level]))
+	if normalDelta and db.showNormal then
+		local color = CreateColor(colorFor(normalDelta))
+		label = label .. " " .. color:WrapTextInColorCode("(" .. formatDelta(normalDelta) .. ")")
+	end
+	text:SetTextColor(colorFor(delta))
 	if icon then
 		local iconTag = ICON:format(db.iconSize)
 		label = db.showDistance and iconTag .. " " .. label or iconTag
@@ -225,7 +238,9 @@ local function update(unit, text)
 		text:Hide()
 		return
 	end
-	render(text, minYards - aggroRadius(unit), minYards, maxYards)
+	local stealthed = IsStealthed()
+	local normalDelta = stealthed and minYards - aggroRadius(unit, false) or nil
+	render(text, minYards - aggroRadius(unit, stealthed), minYards, maxYards, normalDelta)
 end
 
 local labels = {} -- every FontString created, one per nameplate frame
@@ -297,6 +312,9 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			if AggroRadarDB.showIcon == nil then
 				AggroRadarDB.showIcon = true
 			end
+			if AggroRadarDB.showNormal == nil then
+				AggroRadarDB.showNormal = true
+			end
 			AggroRadarDB.iconAt = AggroRadarDB.iconAt or 5
 			AggroRadarDB.dangerAt = AggroRadarDB.dangerAt or 0
 			AggroRadarDB.cautionAt = AggroRadarDB.cautionAt or 5
@@ -359,7 +377,7 @@ hint:SetText("Position above the nameplate. Shift-click to move by 5.")
 
 local rows = {}
 local swatches = {} -- level -> color texture
-local combat, distance, deltaBox, iconBox
+local combat, distance, deltaBox, iconBox, normalBox
 local refreshGaps -- defined with the radius table below
 local refreshPreview -- defined with the preview below
 local refreshFont -- defined with the font control below
@@ -377,6 +395,7 @@ local function refresh()
 	distance:SetChecked(AggroRadarDB.showDistance)
 	deltaBox:SetChecked(AggroRadarDB.showDelta)
 	iconBox:SetChecked(AggroRadarDB.showIcon)
+	normalBox:SetChecked(AggroRadarDB.showNormal)
 	rows.base:SetFormattedText("Base: %d yd", AggroRadarDB.base)
 	rows.stealthBase:SetFormattedText("Stealth base: %d yd", AggroRadarDB.stealthBase)
 	refreshFont()
@@ -510,6 +529,7 @@ end
 iconBox = addCheck("showIcon", "iconAt", "Enable warning icon")
 distance = addCheck("showDistance", "dangerAt", "Enable number")
 deltaBox = addCheck("showDelta", "cautionAt", "Yards to radius, not distance")
+normalBox = addCheck("showNormal", "far", "In stealth, add normal radius")
 
 local textHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 textHint:SetPoint("TOPLEFT", 16, -222)
@@ -610,7 +630,6 @@ end)
 
 local previewHint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 previewHint:SetPoint("TOPLEFT", 16, -360)
-previewHint:SetText("Preview: mobs 13, 3 and 7 yd from their aggro radius")
 
 local previewBox = CreateFrame("Frame", nil, panel)
 previewBox:SetPoint("TOPLEFT", 16, -380)
@@ -629,10 +648,16 @@ for i in ipairs(SAMPLES) do
 end
 
 function refreshPreview()
+	-- The normal radius only shows in stealth, so preview that state: 7 yd larger,
+	-- the difference between the default bases.
+	local stealthed = AggroRadarDB.showNormal and AggroRadarDB.showDistance
+	previewHint:SetFormattedText("Preview%s: mobs 13, 3 and 7 yd from their %s radius",
+		stealthed and " in stealth" or "", stealthed and "stealth" or "aggro")
 	for i, sample in ipairs(SAMPLES) do
 		local text = previews[i]
 		text:SetFont(fontPath(), AggroRadarDB.textSize, "OUTLINE")
-		render(text, sample[1] - 17, sample[1], sample[2])
+		local delta = sample[1] - 17
+		render(text, delta, sample[1], sample[2], stealthed and delta - 7 or nil)
 	end
 end
 
@@ -746,7 +771,7 @@ local function test()
 		return
 	end
 	local mobLevel, playerLevel = UnitLevel("target"), UnitLevel("player")
-	local radius, source = aggroRadius("target")
+	local radius, source = aggroRadius("target", IsStealthed())
 	local learned = learnedTable(IsStealthed())[mobLevel - playerLevel]
 	print(("AggroRadar: target level %d, player level %d, gray %s, stealthed %s"):format(
 		mobLevel, playerLevel, tostring(isGray(mobLevel)), tostring(IsStealthed())))

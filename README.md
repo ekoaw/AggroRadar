@@ -21,6 +21,14 @@ Shown only for hostile, non-player mobs that are not in combat. It also shows
 while you are in combat, so you can see which nearby mobs you might pull next;
 turn that off with **Show while you are in combat**.
 
+In stealth the text uses the smaller stealth radius. With **Enable number** on,
+it also shows the yards to the normal radius in parentheses, in its own color:
+`+3 yd (-4)` is safe in stealth, but the mob may attack if you unstealth there.
+The ⚠️ follows the stealth radius. Turn the parentheses off with **In stealth,
+add normal radius**.
+
+![In stealth: yards to the stealth radius, then to the normal radius in parentheses](screenshot-stealth.png)
+
 ## Options
 
 Options → AddOns → AggroRadar, or `/ar`. Changes show at once in the preview at
