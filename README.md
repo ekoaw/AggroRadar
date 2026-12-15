@@ -81,6 +81,8 @@ The **Learning** page under AggroRadar shows the radius in use for level gaps
   A pull is skipped when you were in combat, targeting that mob, or had cast a
   spell in the 2 seconds before (you probably attacked it: AoE, mouseover
   casts), and when another mob engaged in the 3 seconds before (social aggro).
+  Out of stealth, a mob that only attacked within 5 yd is skipped too: it walked
+  into you or respawned on you.
   Nothing is learned inside instances, where most mobs are elite. Stealth pulls
   are kept per character; normal pulls are shared by your characters. Each
   table has its own **Reset**, and **Enable learning** turns learning off: then

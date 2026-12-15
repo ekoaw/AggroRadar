@@ -147,6 +147,8 @@ local lastCast = 0
 -- (mostly elites), not targeting it and had not just cast a spell (AoE, mouseover and
 -- target-and-cast macros pull without the target check seeing it), and no other
 -- mob engaged just before (that one was the pull, this one social aggro).
+-- Out of stealth, a mob that only attacks within 5 yd walked into you or
+-- respawned on you; in stealth that close can be real, and only the farthest counts.
 local function learn(unit, idle, minYards, maxYards)
 	if idle then
 		seen[unit] = {
@@ -166,7 +168,8 @@ local function learn(unit, idle, minYards, maxYards)
 	local social = now - lastEngage < PULL_WINDOW
 	lastEngage = now
 	local mobLevel = UnitLevel(unit)
-	if not AggroRadarDB.learning or social or prev.skip or now - lastCast < CAST_WINDOW or not prev.maxYards or mobLevel < 1 then
+	if not AggroRadarDB.learning or social or prev.skip or now - lastCast < CAST_WINDOW or not prev.maxYards or mobLevel < 1
+		or (not prev.stealthed and prev.minYards < MIN_RADIUS) then
 		return
 	end
 	local diff = mobLevel - UnitLevel("player")
