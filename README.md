@@ -73,7 +73,9 @@ The **Learning** page under AggroRadar shows the radius in use for level gaps
 - **Stealth:** in Prowl, Stealth or Shadowmeld, **Stealth base** + level gap
   (base 5) is used instead. Talents, racials, gear and the mob facing away all
   make the real radius smaller, so this warns early rather than late.
-- **Learning:** when an idle mob attacks you on its own, the addon records the
+- **Learning** (beta, off by default; tick **Enable learning** on the Learning
+  page):
+  when an idle mob attacks you on its own, the addon records the
   distance range you were in, per level gap, separately for stealth. After 3
   such pulls for a level gap it uses their average instead of the formula; in
   stealth it uses the farthest detection, since a mob facing you sees you from
@@ -85,9 +87,12 @@ The **Learning** page under AggroRadar shows the radius in use for level gaps
   into you or respawned on you.
   Nothing is learned inside instances, where most mobs are elite. Stealth pulls
   are kept per character; normal pulls are shared by your characters. Each
-  table has its own **Reset**, and **Enable learning** turns learning off: then
-  only the formula is used and nothing is recorded, while what was learned is
-  kept.
+  table has its own **Reset**. The client only hears of an attack one round trip
+  after the server decided it, and by then you and the mob have closed in, most
+  of all when the mob walks toward you. The addon corrects for your latency, but
+  learned radii can still come out a little short and the warning late, so
+  learning is a beta and off by default. With it off only the formula is used
+  and nothing is recorded, while what was learned before is kept.
 - **Distance:** addons cannot read the exact distance to a hostile mob, only
   whether it is within certain ranges (5, 8, 10, 15, 20, 25, 28, 30, 35, 40,
   45 yd), so the text shows the range you are in. The color uses the near end

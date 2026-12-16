@@ -23,6 +23,7 @@ local DEFAULT_X, DEFAULT_Y = 0, -14
 local MIN_SAMPLES = 3
 local PULL_WINDOW = 3 -- seconds; mobs engaging after the first are likely social aggro
 local CAST_WINDOW = 2 -- seconds; covers projectile travel time after the cast completes
+local HISTORY = 1 -- seconds of idle checks kept per mob, to look back past the latency
 
 -- Addons cannot read the exact distance to a hostile unit, only whether it is
 -- within a given range. Item IDs come from LibRangeCheck-3.0's Classic Era /
@@ -138,7 +139,7 @@ local function aggroRadius(unit, stealthed)
 	return radiusFor(mobLevel, UnitLevel("player"), stealthed)
 end
 
-local seen = {} -- unit token -> state at the last update while the mob was idle
+local seen = {} -- unit token -> idle checks of the last HISTORY seconds, oldest first
 local lastEngage = 0
 local lastCast = 0
 
@@ -150,21 +151,38 @@ local lastCast = 0
 -- Out of stealth, a mob that only attacks within 5 yd walked into you or
 -- respawned on you; in stealth that close can be real, and only the farthest counts.
 local function learn(unit, idle, minYards, maxYards)
+	local now = GetTime()
 	if idle then
-		seen[unit] = {
+		local history = seen[unit] or {}
+		table.insert(history, {
+			time = now,
 			minYards = minYards,
 			maxYards = maxYards,
 			stealthed = IsStealthed(),
 			skip = UnitIsUnit("target", unit) or InCombatLockdown() or IsInInstance(),
-		}
+		})
+		while now - history[1].time > HISTORY do
+			table.remove(history, 1)
+		end
+		seen[unit] = history
 		return
 	end
-	local prev = seen[unit]
+	local history = seen[unit]
 	seen[unit] = nil
-	if not prev or not UnitIsUnit(unit .. "target", "player") then
+	if not history or not UnitIsUnit(unit .. "target", "player") then
 		return
 	end
-	local now = GetTime()
+	-- The server decided the aggro one round trip before the client saw it, and the
+	-- check that saw it runs up to UPDATE_INTERVAL late; meanwhile you and the mob
+	-- kept closing in. Use the last check from before the estimated aggro time.
+	local _, _, _, latencyWorld = GetNetStats()
+	local aggroTime = now - UPDATE_INTERVAL / 2 - (latencyWorld or 0) / 1000
+	local prev = history[1]
+	for _, entry in ipairs(history) do
+		if entry.time <= aggroTime then
+			prev = entry
+		end
+	end
 	local social = now - lastEngage < PULL_WINDOW
 	lastEngage = now
 	local mobLevel = UnitLevel(unit)
@@ -309,8 +327,11 @@ frame:SetScript("OnEvent", function(_, event, arg)
 			if AggroRadarDB.showInCombat == nil then
 				AggroRadarDB.showInCombat = true
 			end
-			if AggroRadarDB.learning == nil then
-				AggroRadarDB.learning = true
+			-- Learning is off by default since 0.4.3: latency made pulls read short.
+			-- Switch it off once for players who had the old default; their data is kept.
+			if not AggroRadarDB.learningOffByDefault then
+				AggroRadarDB.learning = false
+				AggroRadarDB.learningOffByDefault = true
 			end
 			if AggroRadarDB.showIcon == nil then
 				AggroRadarDB.showIcon = true
@@ -691,7 +712,7 @@ learningBox:SetScript("OnClick", function(self)
 end)
 local learningLabel = learnPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 learningLabel:SetPoint("LEFT", learningBox, "RIGHT", 4, 0)
-learningLabel:SetText("Enable learning (off: use only base + level gap, record nothing)")
+learningLabel:SetText("Enable learning (beta, may be inaccurate; off: only base + level gap)")
 
 addRow(learnPanel, "base", 16, -100, 5, 30)
 addRow(learnPanel, "stealthBase", 220, -100, 0, 15)
